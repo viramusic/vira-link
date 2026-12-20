@@ -46,15 +46,20 @@ async function details(type, id) {
 
 const STYLE = `body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;text-align:center;background:#e4e4e6;color:#17171a;font:16px/1.5 system-ui,sans-serif;padding:24px;box-sizing:border-box}
 svg{width:72px;height:72px}h1{margin:20px 0 4px;font-size:26px;letter-spacing:-.03em}p{margin:0;color:#5f5f68}
-a{margin-top:24px;padding:11px 22px;border-radius:12px;background:#b5d6ff;color:#0c2142;font-weight:600;text-decoration:none}a:focus-visible{outline:2px solid #2a64e0;outline-offset:3px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center;margin-top:24px}a{padding:11px 22px;border-radius:12px;background:#b5d6ff;color:#0c2142;font-weight:600;text-decoration:none}a.alt{background:transparent;color:inherit;box-shadow:inset 0 0 0 1.5px #b5d6ff}a:focus-visible{outline:2px solid #2a64e0;outline-offset:3px}
 .cover{width:220px;height:220px;object-fit:cover;border-radius:18px;box-shadow:0 18px 50px rgba(0,0,0,.25)}
 @media(prefers-color-scheme:dark){body{background:#101012;color:#f3f3f5}p{color:#9c9ca6}}`;
 const LOGO = `<svg viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="21" fill="#b5d6ff"/><g fill="#0c2142" transform="translate(19.2 25.6) scale(1.28)"><path d="M4 0H11A4 4 0 0 1 15 4V19.6C15 21.5 17.3 22.4 18.6 21L37.4 1.3A4 4 0 0 1 40.3 0H41A4 4 0 0 1 45 4V8.5A4 4 0 0 1 43.9 11.3L23.4 33.6A4.5 4.5 0 0 1 20.1 35H4A4 4 0 0 1 0 31V4A4 4 0 0 1 4 0Z"/><circle cx="38.5" cy="28.5" r="6.5"/></g></svg>`;
 
-function page(status, title, text, deeplink = "", info = null) {
+/** open.vira.wtf, the web player, which opens the same /track and /playlist addresses. */
+const WEB = (process.env.VIRA_WEB_BASE || "https://open.vira.wtf").replace(/\/+$/, "");
+
+function page(status, title, text, deeplink = "", info = null, web = "") {
   const nonce = crypto.randomUUID().replaceAll("-", "");
+  // Phones have no desktop app, so they go straight to the web player. Computers try the app first.
   const action = deeplink
-    ? `<a id="open" href="${deeplink}">Open Vira</a><script nonce="${nonce}">location.href=document.getElementById("open").href</script>`
+    ? `<div class="actions"><a id="open" href="${deeplink}">Open in the app</a>${web ? `<a id="web" class="alt" href="${web}">Play in browser</a>` : ""}</div>` +
+      `<script nonce="${nonce}">var w=document.getElementById("web");if(w&&/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))location.replace(w.href);else location.href=document.getElementById("open").href</script>`
     : "";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${info ? `${esc(info.title)} · Vira` : "Vira"}</title>${meta(info)}<style nonce="${nonce}">${STYLE}</style></head><body>${info?.image ? `<img class="cover" src="${esc(info.image)}" alt="">` : LOGO}<h1>${info ? esc(info.title) : title}</h1><p>${info ? esc(info.sub) : text}</p>${action}</body></html>`;
   return new Response(html, {
@@ -98,5 +103,6 @@ async function route(url) {
   // Only a checked id is ever put in the page. Everything else in the address is ignored.
   if (ids.length !== 1 || !type.id.test(ids[0])) return page(400, "This link doesn't work", "It may be incomplete. Ask for it again.");
   const info = await details(type.name, ids[0]);
-  return page(200, "Opening in Vira", "If nothing happens, use the button below. You need Vira installed.", `vira://${type.name}?id=${ids[0]}`, info);
+  const id = encodeURIComponent(ids[0]);
+  return page(200, "Opening in Vira", "If the app doesn't open, play it in your browser instead.", `vira://${type.name}?id=${id}`, info, `${WEB}/${type.name}?id=${id}`);
 }
