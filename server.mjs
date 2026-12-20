@@ -7,7 +7,7 @@ const host = process.env.HOST || "127.0.0.1";
 createServer(async (req, res) => {
   let response;
   try {
-    response = handle(new Request(new URL(req.url, "http://localhost"), { method: req.method }));
+    response = await handle(new Request(new URL(req.url, "http://localhost"), { method: req.method }));
   } catch {
     response = new Response("Bad request", { status: 400 });
   }
