@@ -2,7 +2,7 @@
 // Uses only web-standard Request/Response, so the same code runs on Node and Cloudflare Workers.
 
 const TYPES = {
-  "/track": { name: "track", id: /^[A-Za-z0-9_-]{11}$/ }, // YouTube video id
+  "/track": { name: "track", id: /^(?:[A-Za-z0-9_-]{11}|mc\.[A-Za-z0-9_.-]{8,80})$/ }, // YouTube video id, or "mc." and a Monochrome id
   "/playlist": { name: "playlist", id: /^[a-z0-9]{20,40}$/ }, // Vira playlist id
 };
 
