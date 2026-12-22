@@ -7,7 +7,7 @@ const track = "m1a_GqJf02M";
 const playlist = "cmb1x2y3z4a5b6c7d8e9f0g1h";
 
 test("opens tracks and playlists in the app", async () => {
-  for (const [type, id] of [["track", track], ["playlist", playlist]]) {
+  for (const [type, id] of [["track", track], ["playlist", playlist], ["listen", "ab12cd34ef56gh78"]]) {
     const res = await get(`/${type}?id=${id}&next=https://evil.test`);
     const html = await res.text();
     assert.equal(res.status, 200);

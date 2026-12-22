@@ -26,6 +26,7 @@ vira.wtf already serves these pages from the Next.js site (`app/track`, `app/pla
 | --- | --- |
 | `/track?id=` | YouTube video id, 11 characters |
 | `/playlist?id=` | Vira playlist id, 20 to 40 lowercase letters and digits |
+| `/listen?id=` | Listen together room code, 16 lowercase letters and digits |
 | `/`, `/health` | none |
 
 Anything else is a 404. A bad, missing or repeated id is a 400. Only `GET` and `HEAD` are allowed.

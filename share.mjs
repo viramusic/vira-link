@@ -4,6 +4,7 @@
 const TYPES = {
   "/track": { name: "track", id: /^(?:[A-Za-z0-9_-]{11}|mc\.[A-Za-z0-9_.-]{8,80})$/ }, // YouTube video id, or "mc." and a Monochrome id
   "/playlist": { name: "playlist", id: /^[a-z0-9]{20,40}$/ }, // Vira playlist id
+  "/listen": { name: "listen", id: /^[a-z0-9]{16}$/ }, // Listen together room
 };
 
 const API = (globalThis.process?.env?.VIRA_API || "https://api.vira.wtf").replace(/\/+$/, "");
@@ -15,7 +16,8 @@ const time = (s) => (s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60))
 /** Song or playlist details for the preview, or null if the API doesn't answer quickly. */
 async function details(type, id) {
   try {
-    const res = await fetch(`${API}/api/v1/share/${type === "track" ? "tracks" : "playlists"}/${id}`, { signal: AbortSignal.timeout(4000) });
+    const path = { track: "tracks", playlist: "playlists", listen: "listen" }[type];
+    const res = await fetch(`${API}/api/v1/share/${path}/${id}`, { signal: AbortSignal.timeout(4000) });
     if (!res.ok) return null;
     const json = await res.json();
     if (type === "track") {
@@ -30,6 +32,15 @@ async function details(type, id) {
       }
       title = title.replace(/\s*[([](official|lyric|audio|music)[^)\]]*[)\]]/gi, "").trim() || t.title;
       return { kind: "music.song", title, sub: [artist, time(t.duration)].filter(Boolean).join(" · "), image: httpsUrl(t.artwork || t.album?.artwork) };
+    }
+    if (type === "listen") {
+      return {
+        kind: "website",
+        title: `Listen together with ${json.host}`,
+        sub: json.track ? `Now playing: ${json.track.title} · ${json.track.artist}` : "Join to hear the same music at the same time.",
+        image: httpsUrl(json.track?.cover),
+        live: true, // what's on changes, so it isn't cached
+      };
     }
     const pl = json.playlist;
     const n = pl.items?.length || 0;
@@ -51,14 +62,14 @@ svg{width:72px;height:72px}h1{margin:20px 0 4px;font-size:26px;letter-spacing:-.
 @media(prefers-color-scheme:dark){body{background:#101012;color:#f3f3f5}p{color:#9c9ca6}}`;
 const LOGO = `<svg viewBox="0 0 96 96" aria-hidden="true"><rect width="96" height="96" rx="21" fill="#b5d6ff"/><g fill="#0c2142" transform="translate(19.2 25.6) scale(1.28)"><path d="M4 0H11A4 4 0 0 1 15 4V19.6C15 21.5 17.3 22.4 18.6 21L37.4 1.3A4 4 0 0 1 40.3 0H41A4 4 0 0 1 45 4V8.5A4 4 0 0 1 43.9 11.3L23.4 33.6A4.5 4.5 0 0 1 20.1 35H4A4 4 0 0 1 0 31V4A4 4 0 0 1 4 0Z"/><circle cx="38.5" cy="28.5" r="6.5"/></g></svg>`;
 
-/** open.vira.wtf, the web player, which opens the same /track and /playlist addresses. */
+/** open.vira.wtf, the web player, which opens the same /track, /playlist and /listen addresses. */
 const WEB = (process.env.VIRA_WEB_BASE || "https://open.vira.wtf").replace(/\/+$/, "");
 
 function page(status, title, text, deeplink = "", info = null, web = "") {
   const nonce = crypto.randomUUID().replaceAll("-", "");
   // Phones have no desktop app, so they go straight to the web player. Computers try the app first.
   const action = deeplink
-    ? `<div class="actions"><a id="open" href="${deeplink}">Open in the app</a>${web ? `<a id="web" class="alt" href="${web}">Play in browser</a>` : ""}</div>` +
+    ? `<div class="actions"><a id="open" href="${deeplink}">Open in the app</a>${web ? `<a id="web" class="alt" href="${web}">${info?.live ? "Join" : "Play"} in browser</a>` : ""}</div>` +
       `<script nonce="${nonce}">var w=document.getElementById("web");if(w&&/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent))location.replace(w.href);else location.href=document.getElementById("open").href</script>`
     : "";
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${info ? `${esc(info.title)} · Vira` : "Vira"}</title>${meta(info)}<style nonce="${nonce}">${STYLE}</style></head><body>${info?.image ? `<img class="cover" src="${esc(info.image)}" alt="">` : LOGO}<h1>${info ? esc(info.title) : title}</h1><p>${info ? esc(info.sub) : text}</p>${action}</body></html>`;
@@ -69,7 +80,7 @@ function page(status, title, text, deeplink = "", info = null, web = "") {
       "Content-Security-Policy": `default-src 'none'; img-src https:; style-src 'nonce-${nonce}'; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
       "Referrer-Policy": "no-referrer",
       "X-Content-Type-Options": "nosniff",
-      "Cache-Control": info ? "public, max-age=3600" : "no-store",
+      "Cache-Control": info && !info.live ? "public, max-age=3600" : "no-store",
     },
   });
 }
