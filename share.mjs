@@ -31,7 +31,7 @@ async function details(type, id) {
         title = title.slice(dash + 3);
       }
       title = title.replace(/\s*[([](official|lyric|audio|music)[^)\]]*[)\]]/gi, "").trim() || t.title;
-      return { kind: "music.song", title, sub: [artist, time(t.duration)].filter(Boolean).join(" · "), image: httpsUrl(t.artwork || t.album?.artwork) };
+      return { kind: "music.song", title, by: artist, note: time(t.duration), sub: [artist, time(t.duration)].filter(Boolean).join(" · "), image: httpsUrl(t.artwork || t.album?.artwork) };
     }
     if (type === "listen") {
       return {
@@ -47,12 +47,42 @@ async function details(type, id) {
     return {
       kind: "music.playlist",
       title: pl.name,
+      by: `Playlist by ${json.owner}`,
+      note: `${n} song${n === 1 ? "" : "s"}`,
       sub: [`Playlist by ${json.owner}`, `${n} song${n === 1 ? "" : "s"}`].join(" · "),
       image: httpsUrl(pl.artwork) || httpsUrl(pl.items?.find((i) => httpsUrl(i.artwork))?.artwork),
     };
   } catch {
     return null;
   }
+}
+
+const SELF = (globalThis.process?.env?.VIRA_LINK_BASE || "https://link.vira.wtf").replace(/\/+$/, "");
+/** Vira's own share image, for when there's no picture of the song. */
+const DEFAULT_IMAGE = "https://vira.wtf/opengraph-image.png";
+
+const KEEP = 200;
+const cards = new Map(); // "/track?id=…" to a promise of its picture
+let drawing = Promise.resolve();
+
+/** The picture for a song or playlist, drawn once and kept. One is drawn at a time, so a rush of links can't slow the server. */
+function cardFor(type, id, draw) {
+  const key = `${type}:${id}`;
+  let card = cards.get(key);
+  if (!card || Date.now() > card.until) {
+    const made = (async () => {
+      const info = await details(type, id);
+      if (!info) return { info };
+      const turn = drawing.then(() => draw(info)).catch(() => null);
+      drawing = turn;
+      return { info, png: await turn };
+    })();
+    card = { made, until: Date.now() + 3600_000 };
+    cards.set(key, card);
+    if (cards.size > KEEP) cards.delete(cards.keys().next().value);
+    void made.then(({ png }) => { if (!png && cards.get(key) === card) cards.delete(key); });
+  }
+  return card.made;
 }
 
 const STYLE = `body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;text-align:center;background:#e4e4e6;color:#17171a;font:16px/1.5 system-ui,sans-serif;padding:24px;box-sizing:border-box}
@@ -88,32 +118,45 @@ function page(status, title, text, deeplink = "", info = null, web = "") {
 /** Tags that chat apps (Discord, iMessage, X, WhatsApp) read to show a preview card. */
 function meta(info) {
   if (!info) return "";
+  // The card already says who it's by and how long it is, so the text around it is only the name.
+  const about = info.card ? "" : info.sub;
+  const image = info.card || info.image || DEFAULT_IMAGE;
   const tags = [
-    ["og:site_name", "Vira"], ["og:type", info.kind], ["og:title", info.title], ["og:description", info.sub],
-    ["og:image", info.image], ["twitter:card", info.image ? "summary_large_image" : "summary"],
-    ["twitter:title", info.title], ["twitter:description", info.sub], ["twitter:image", info.image],
+    ["og:site_name", "Vira"], ["og:type", info.kind], ["og:title", info.title], ["og:description", about],
+    ["og:image", image], ...(info.card ? [["og:image:type", "image/png"], ["og:image:width", "1200"], ["og:image:height", "630"]] : []),
+    ["og:image:alt", `${info.title}, ${info.sub}`], ["twitter:card", "summary_large_image"],
+    ["twitter:title", info.title], ["twitter:description", about], ["twitter:image", image],
   ];
-  return `<meta name="description" content="${esc(info.sub)}"><meta name="theme-color" content="#b5d6ff">` +
+  return `${about ? `<meta name="description" content="${esc(about)}">` : ""}<meta name="theme-color" content="#b5d6ff">` +
     tags.filter(([, v]) => v).map(([k, v]) => `<meta property="${k}" content="${esc(v)}">`).join("");
 }
 
-export async function handle(request) {
+/** `draw` makes the preview picture. Without it (on Cloudflare Workers) previews show the plain cover. */
+export async function handle(request, draw = null) {
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response("Method not allowed", { status: 405, headers: { Allow: "GET, HEAD" } });
   }
-  const response = await route(new URL(request.url));
+  const response = await route(new URL(request.url), draw);
   return request.method === "HEAD" ? new Response(null, { status: response.status, headers: response.headers }) : response;
 }
 
-async function route(url) {
+async function route(url, draw) {
   if (url.pathname === "/health") return Response.json({ ok: true });
   if (url.pathname === "/") return page(200, "Vira", "Open a shared link to play it in Vira.");
-  const type = Object.hasOwn(TYPES, url.pathname) ? TYPES[url.pathname] : null;
+  const picture = draw && /^\/(track|playlist)\.png$/.test(url.pathname);
+  const path = picture ? url.pathname.slice(0, -4) : url.pathname;
+  const type = Object.hasOwn(TYPES, path) ? TYPES[path] : null;
   if (!type) return page(404, "Page not found", "This isn't a Vira link.");
   const ids = url.searchParams.getAll("id");
   // Only a checked id is ever put in the page. Everything else in the address is ignored.
   if (ids.length !== 1 || !type.id.test(ids[0])) return page(400, "This link doesn't work", "It may be incomplete. Ask for it again.");
-  const info = await details(type.name, ids[0]);
   const id = encodeURIComponent(ids[0]);
+  if (picture) {
+    const { info, png } = await cardFor(type.name, ids[0], draw);
+    if (png) return new Response(png, { headers: { "Content-Type": "image/png", "X-Content-Type-Options": "nosniff", "Cache-Control": "public, max-age=86400" } });
+    return new Response(null, { status: 302, headers: { Location: info?.image || DEFAULT_IMAGE, "Cache-Control": "no-store" } });
+  }
+  const info = await details(type.name, ids[0]);
+  if (info && draw && !info.live) info.card = `${SELF}/${type.name}.png?id=${id}`;
   return page(200, "Opening in Vira", "If the app doesn't open, play it in your browser instead.", `vira://${type.name}?id=${id}`, info, `${WEB}/${type.name}?id=${id}`);
 }
